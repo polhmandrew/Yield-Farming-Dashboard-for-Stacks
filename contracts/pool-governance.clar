@@ -6,6 +6,7 @@
 (define-constant ERR_INSUFFICIENT_STAKE (err u205))
 (define-constant ERR_INVALID_VOTING_PERIOD (err u206))
 (define-constant ERR_PROPOSAL_NOT_PASSED (err u207))
+(define-constant ERR_POOL_NOT_FOUND (err u208))
 
 (define-constant MIN_PROPOSAL_THRESHOLD u10000)
 (define-constant VOTING_PERIOD u1008)
@@ -169,5 +170,102 @@
       (+ count u1)
       count)
     count
+  )
+)
+
+(define-map pool-history
+  { pool-id: uint, snapshot-block: uint }
+  {
+    total-staked: uint,
+    apy: uint,
+    active-users: uint,
+    recorded-at: uint
+  }
+)
+
+(define-map pool-analytics
+  { pool-id: uint }
+  {
+    last-snapshot: uint,
+    total-snapshots: uint,
+    peak-staked: uint,
+    peak-users: uint
+  }
+)
+
+(define-public (record-pool-snapshot (pool-id uint))
+  (let (
+    (pool (unwrap! (contract-call? .Yield-Farming-Dashboard-for-Stacks get-pool-info pool-id) ERR_POOL_NOT_FOUND))
+    (current-analytics (default-to 
+      { last-snapshot: u0, total-snapshots: u0, peak-staked: u0, peak-users: u0 }
+      (map-get? pool-analytics { pool-id: pool-id })))
+    (active-users (get-pool-active-users pool-id))
+    (current-staked (get total-staked pool))
+  )
+    (map-set pool-history
+      { pool-id: pool-id, snapshot-block: stacks-block-height }
+      {
+        total-staked: current-staked,
+        apy: (get apy pool),
+        active-users: active-users,
+        recorded-at: stacks-block-height
+      }
+    )
+    (map-set pool-analytics
+      { pool-id: pool-id }
+      {
+        last-snapshot: stacks-block-height,
+        total-snapshots: (+ (get total-snapshots current-analytics) u1),
+        peak-staked: (if (> current-staked (get peak-staked current-analytics))
+                       current-staked
+                       (get peak-staked current-analytics)),
+        peak-users: (if (> active-users (get peak-users current-analytics))
+                      active-users
+                      (get peak-users current-analytics))
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-pool-active-users (pool-id uint))
+  (get count (fold count-pool-users (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10) { count: u0, pool-id: pool-id }))
+)
+
+(define-private (count-pool-users (dummy uint) (acc { count: uint, pool-id: uint }))
+  (merge acc { count: (get count acc) })
+)
+
+(define-read-only (get-pool-history (pool-id uint) (snapshot-block uint))
+  (map-get? pool-history { pool-id: pool-id, snapshot-block: snapshot-block })
+)
+
+(define-read-only (get-pool-analytics (pool-id uint))
+  (map-get? pool-analytics { pool-id: pool-id })
+)
+
+(define-read-only (get-pool-growth-rate (pool-id uint) (blocks-ago uint))
+  (let (
+    (current-block stacks-block-height)
+    (past-block (- current-block blocks-ago))
+    (current-snapshot (map-get? pool-history { pool-id: pool-id, snapshot-block: current-block }))
+    (past-snapshot (map-get? pool-history { pool-id: pool-id, snapshot-block: past-block }))
+  )
+    (match current-snapshot
+      current
+      (match past-snapshot
+        past
+        (let (
+          (current-staked (get total-staked current))
+          (past-staked (get total-staked past))
+        )
+          (if (> past-staked u0)
+            (some (/ (* (- current-staked past-staked) u10000) past-staked))
+            none)
+        )
+        none
+      )
+      none
+    )
   )
 )
